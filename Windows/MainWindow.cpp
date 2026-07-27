@@ -91,6 +91,7 @@ const UINT WM_USER_GET_BASE_POINTER = WM_APP + 0x3118;  // 0xB118
 const UINT WM_USER_GET_EMULATION_STATE = WM_APP + 0x3119;  // 0xB119
 const UINT WM_USER_GET_CURRENT_GAMEID = WM_APP + 0x311A;  // 0xB11A
 const UINT WM_USER_GET_MODULE_INFO = WM_APP + 0x311B;  // 0xB11B
+const UINT WM_MCP_BACKGROUND_KEY = RegisterWindowMessage(L"PPSSPP.MCP.BackgroundKey");
 
 // Respond TRUE to a message with this param value to indicate support.
 const WPARAM VERYSLEEPY_WPARAM_SUPPORTED = 0;
@@ -651,6 +652,8 @@ namespace MainWindow {
 		if (UAHDarkModeWndProc(hWnd, message, wParam, lParam, &darkResult)) {
 			return darkResult;
 		}
+		if (message == WM_MCP_BACKGROUND_KEY)
+			return WindowsRawInput::InjectVirtualKey(static_cast<int>(wParam), lParam != 0) ? 0 : 1;
 
 		static bool first = true;
 		switch (message) {

@@ -22,6 +22,7 @@ namespace WindowsRawInput {
 	LRESULT Process(HWND hWnd, WPARAM wParam, LPARAM lParam);
 	// Not actually RawInput but it kinda belongs here anyway.
 	LRESULT ProcessChar(HWND hWnd, WPARAM wParam, LPARAM lParam);
+	bool InjectVirtualKey(int virtualKey, bool down);
 	void SetMousePos(float x, float y);
 	void GainFocus();
 	void LoseFocus();

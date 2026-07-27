@@ -415,6 +415,23 @@ namespace WindowsRawInput {
 		return DefWindowProc(hWnd, WM_INPUT, wParam, lParam);
 	}
 
+	bool InjectVirtualKey(int virtualKey, bool down) {
+		const auto keyCode = windowsTransTable.find(virtualKey);
+		if (keyCode == windowsTransTable.end())
+			return false;
+
+		KeyInput key{};
+		key.deviceId = DEVICE_ID_KEYBOARD;
+		key.keyCode = keyCode->second;
+		key.flags = down ? KeyInputFlags::DOWN : KeyInputFlags::UP;
+		if (down)
+			keyboardKeysDown.insert(key.keyCode);
+		else
+			keyboardKeysDown.erase(key.keyCode);
+		NativeKey(key);
+		return true;
+	}
+
 	void SetMousePos(float x, float y) {
 		mouseX = x;
 		mouseY = y;
