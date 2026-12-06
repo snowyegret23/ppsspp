@@ -32,6 +32,7 @@
 // NOTE: Needs to be kept in sync with the g_logTypeNames array.
 enum class Log {
 	System = 0,  // Catch-all for uncategorized things
+	Config,
 	Boot,
 	Common,
 	CPU,
@@ -97,8 +98,8 @@ struct LogChannel {
 #endif
 	bool enabled = true;
 
-	bool IsEnabled(LogLevel level) const {
-		if (level > this->level || !this->enabled)
+	bool IsEnabled(LogLevel logLevel) const {
+		if (logLevel > level || !enabled)
 			return false;
 		return true;
 	}
@@ -153,6 +154,7 @@ void SetAssertCancelCallback(AssertNoCallbackFunc callback, void *userdata);
 void SetCleanExitOnAssert();
 void BreakIntoPSPDebugger(const char *reason = "(userbreak)");
 void SetAssertDialogParent(void *handle);  // HWND on windows. Ignored on other platforms.
+void ShowMessageDialog(const char *title, const char *message, bool isError = false);
 
 #if defined(__ANDROID__)
 // Tricky macro to get the basename, that also works if *built* on Win32.

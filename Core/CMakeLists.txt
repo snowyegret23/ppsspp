@@ -1,23 +1,4 @@
 set(CoreExtra)
-set(aemu_postoffice
-	${CMAKE_SOURCE_DIR}/ext/aemu_postoffice/client/postoffice.c
-	${CMAKE_SOURCE_DIR}/ext/aemu_postoffice/client/postoffice_mem_stdc.c
-	${CMAKE_SOURCE_DIR}/ext/aemu_postoffice/client/mutex_impl_cpp.cpp
-	${CMAKE_SOURCE_DIR}/ext/aemu_postoffice/client/delay_impl_cpp.cpp
-	${CMAKE_SOURCE_DIR}/ext/aemu_postoffice/client/log_impl_ppsspp.cpp
-)
-
-if(WIN32)
-	list(APPEND aemu_postoffice
-		${CMAKE_SOURCE_DIR}/ext/aemu_postoffice/client/sock_impl_windows.c
-	)
-endif()
-
-if(LINUX OR ANDROID OR MACOSX OR IOS OR BSD)
-	list(APPEND aemu_postoffice
-		${CMAKE_SOURCE_DIR}/ext/aemu_postoffice/client/sock_impl_linux.c
-	)
-endif()
 
 list(APPEND CoreExtra
 	MIPS/IR/IRAnalysis.cpp
@@ -44,35 +25,21 @@ list(APPEND CoreExtra
 )
 
 list(APPEND CoreExtra
-	MIPS/ARM/ArmAsm.cpp
-	MIPS/ARM/ArmCompALU.cpp
-	MIPS/ARM/ArmCompBranch.cpp
-	MIPS/ARM/ArmCompFPU.cpp
-	MIPS/ARM/ArmCompLoadStore.cpp
-	MIPS/ARM/ArmCompVFPU.cpp
-	MIPS/ARM/ArmCompReplace.cpp
-	MIPS/ARM/ArmJit.cpp
-	MIPS/ARM/ArmJit.h
-	MIPS/ARM/ArmRegCache.cpp
-	MIPS/ARM/ArmRegCache.h
-	MIPS/ARM/ArmRegCacheFPU.cpp
-	MIPS/ARM/ArmRegCacheFPU.h
+	MIPS/ARM/ArmIRAsm.cpp
+	MIPS/ARM/ArmIRCompALU.cpp
+	MIPS/ARM/ArmIRCompBranch.cpp
+	MIPS/ARM/ArmIRCompFPU.cpp
+	MIPS/ARM/ArmIRCompLoadStore.cpp
+	MIPS/ARM/ArmIRCompSystem.cpp
+	MIPS/ARM/ArmIRCompVec.cpp
+	MIPS/ARM/ArmIRJit.cpp
+	MIPS/ARM/ArmIRRegCache.cpp
+	MIPS/ARM/ArmIRJit.h
+	MIPS/ARM/ArmIRRegCache.h
+	MIPS/ARM/ArmVfpuDot.h
 )
 
 list(APPEND CoreExtra
-	MIPS/ARM64/Arm64Asm.cpp
-	MIPS/ARM64/Arm64CompALU.cpp
-	MIPS/ARM64/Arm64CompBranch.cpp
-	MIPS/ARM64/Arm64CompFPU.cpp
-	MIPS/ARM64/Arm64CompLoadStore.cpp
-	MIPS/ARM64/Arm64CompVFPU.cpp
-	MIPS/ARM64/Arm64CompReplace.cpp
-	MIPS/ARM64/Arm64Jit.cpp
-	MIPS/ARM64/Arm64Jit.h
-	MIPS/ARM64/Arm64RegCache.cpp
-	MIPS/ARM64/Arm64RegCache.h
-	MIPS/ARM64/Arm64RegCacheFPU.cpp
-	MIPS/ARM64/Arm64RegCacheFPU.h
 	MIPS/ARM64/Arm64IRAsm.cpp
 	MIPS/ARM64/Arm64IRCompALU.cpp
 	MIPS/ARM64/Arm64IRCompBranch.cpp
@@ -84,25 +51,11 @@ list(APPEND CoreExtra
 	MIPS/ARM64/Arm64IRJit.h
 	MIPS/ARM64/Arm64IRRegCache.cpp
 	MIPS/ARM64/Arm64IRRegCache.h
+	MIPS/ARM64/Arm64VfpuDot.h
 	Util/DisArm64.cpp
 )
 
 list(APPEND CoreExtra
-	MIPS/x86/Asm.cpp
-	MIPS/x86/CompALU.cpp
-	MIPS/x86/CompBranch.cpp
-	MIPS/x86/CompFPU.cpp
-	MIPS/x86/CompLoadStore.cpp
-	MIPS/x86/CompVFPU.cpp
-	MIPS/x86/CompReplace.cpp
-	MIPS/x86/Jit.cpp
-	MIPS/x86/Jit.h
-	MIPS/x86/JitSafeMem.cpp
-	MIPS/x86/JitSafeMem.h
-	MIPS/x86/RegCache.cpp
-	MIPS/x86/RegCache.h
-	MIPS/x86/RegCacheFPU.cpp
-	MIPS/x86/RegCacheFPU.h
 	MIPS/x86/X64IRAsm.cpp
 	MIPS/x86/X64IRCompALU.cpp
 	MIPS/x86/X64IRCompBranch.cpp
@@ -114,6 +67,7 @@ list(APPEND CoreExtra
 	MIPS/x86/X64IRJit.h
 	MIPS/x86/X64IRRegCache.cpp
 	MIPS/x86/X64IRRegCache.h
+	MIPS/x86/X64VfpuDot.h
 )
 
 list(APPEND CoreExtra
@@ -128,6 +82,7 @@ list(APPEND CoreExtra
 	MIPS/RiscV/RiscVJit.h
 	MIPS/RiscV/RiscVRegCache.cpp
 	MIPS/RiscV/RiscVRegCache.h
+	MIPS/RiscV/RiscVVfpuDot.h
 )
 
 list(APPEND CoreExtra
@@ -142,6 +97,7 @@ list(APPEND CoreExtra
 	MIPS/LoongArch64/LoongArch64Jit.h
 	MIPS/LoongArch64/LoongArch64RegCache.cpp
 	MIPS/LoongArch64/LoongArch64RegCache.h
+	MIPS/LoongArch64/LoongArch64VfpuDot.h
 )
 
 if(NOT MOBILE_DEVICE)
@@ -164,6 +120,80 @@ if(NOT LIBRETRO)
 	list(APPEND CmdLine
 		CmdLine.cpp
 		CmdLine.h
+	)
+endif()
+
+# Files that libretro/Makefile.common doesn't build for the libretro core (no HTTP/WebSocket
+# debugger, no standalone-app EmuThread/tilt/asm-debugger/game-download machinery there) - keep
+# this in sync with Makefile.common so the CMake-based libretro build (used on Linux/Mac) matches
+# what the Windows libretro build (driven by the Makefile) actually links.
+set(CoreNonLibretro)
+if(NOT LIBRETRO)
+	list(APPEND CoreNonLibretro
+		WebServer.cpp
+		WebServer.h
+		EmuThread.cpp
+		EmuThread.h
+		TiltEventProcessor.cpp
+		TiltEventProcessor.h
+		Debugger/DisassemblyManager.cpp
+		Debugger/DisassemblyManager.h
+		Debugger/WebSocket.cpp
+		Debugger/WebSocket.h
+		Debugger/WebSocket/BreakpointSubscriber.cpp
+		Debugger/WebSocket/BreakpointSubscriber.h
+		Debugger/WebSocket/CPUCoreSubscriber.cpp
+		Debugger/WebSocket/CPUCoreSubscriber.h
+		Debugger/WebSocket/DisasmSubscriber.cpp
+		Debugger/WebSocket/DisasmSubscriber.h
+		Debugger/WebSocket/GameBroadcaster.cpp
+		Debugger/WebSocket/GameBroadcaster.h
+		Debugger/WebSocket/GameSubscriber.cpp
+		Debugger/WebSocket/GameSubscriber.h
+		Debugger/WebSocket/ClientConfigSubscriber.cpp
+		Debugger/WebSocket/ClientConfigSubscriber.h
+		Debugger/WebSocket/GPUBufferSubscriber.cpp
+		Debugger/WebSocket/GPUBufferSubscriber.h
+		Debugger/WebSocket/GPUDisasmSubscriber.cpp
+		Debugger/WebSocket/GPUDisasmSubscriber.h
+		Debugger/WebSocket/GPURecordSubscriber.cpp
+		Debugger/WebSocket/GPURecordSubscriber.h
+		Debugger/WebSocket/GPUStatsSubscriber.cpp
+		Debugger/WebSocket/GPUStatsSubscriber.h
+		Debugger/WebSocket/HLEKernelObjectSubscriber.cpp
+		Debugger/WebSocket/HLEKernelObjectSubscriber.h
+		Debugger/WebSocket/HLESubscriber.cpp
+		Debugger/WebSocket/HLESubscriber.h
+		Debugger/WebSocket/InputBroadcaster.cpp
+		Debugger/WebSocket/InputBroadcaster.h
+		Debugger/WebSocket/InputSubscriber.cpp
+		Debugger/WebSocket/InputSubscriber.h
+		Debugger/WebSocket/LogBroadcaster.cpp
+		Debugger/WebSocket/LogBroadcaster.h
+		Debugger/WebSocket/LogConfigSubscriber.cpp
+		Debugger/WebSocket/LogConfigSubscriber.h
+		Debugger/WebSocket/MemoryInfoSubscriber.cpp
+		Debugger/WebSocket/MemoryInfoSubscriber.h
+		Debugger/WebSocket/MemorySubscriber.cpp
+		Debugger/WebSocket/MemorySubscriber.h
+		Debugger/WebSocket/ReplaySubscriber.cpp
+		Debugger/WebSocket/ReplaySubscriber.h
+		Debugger/WebSocket/SteppingBroadcaster.cpp
+		Debugger/WebSocket/SteppingBroadcaster.h
+		Debugger/WebSocket/SteppingSubscriber.cpp
+		Debugger/WebSocket/SteppingSubscriber.h
+		Debugger/WebSocket/WebSocketUtils.cpp
+		Debugger/WebSocket/WebSocketUtils.h
+		HW/GranularMixer.cpp
+		HW/GranularMixer.h
+		HW/StereoResampler.cpp
+		HW/StereoResampler.h
+		MIPS/MIPSAsm.cpp
+		MIPS/MIPSAsm.h
+		Util/GameManager.cpp
+		Util/GameManager.h
+		Util/VideoPlayer.cpp
+		Util/VideoPlayer.h
 	)
 endif()
 
@@ -247,6 +277,7 @@ endif()
 add_library(Core STATIC
 	${CoreExtra}
 	${CmdLine}
+	${CoreNonLibretro}
 	Config.cpp
 	Config.h
 	ConfigSettings.cpp
@@ -277,60 +308,16 @@ add_library(Core STATIC
 	LuaContext.h
 	RetroAchievements.h
 	RetroAchievements.cpp
-	TiltEventProcessor.h
-	TiltEventProcessor.cpp
-	WebServer.cpp
-	WebServer.h
 	Debugger/Breakpoints.cpp
 	Debugger/Breakpoints.h
 	Debugger/DebugInterface.h
+	Debugger/LineInfo.cpp
+	Debugger/LineInfo.h
 	Debugger/MemBlockInfo.cpp
 	Debugger/MemBlockInfo.h
 	Debugger/SymbolMap.cpp
 	Debugger/SymbolMap.h
 	Debugger/Watch.h
-	Debugger/DisassemblyManager.cpp
-	Debugger/DisassemblyManager.h
-	Debugger/WebSocket.cpp
-	Debugger/WebSocket.h
-	Debugger/WebSocket/BreakpointSubscriber.cpp
-	Debugger/WebSocket/BreakpointSubscriber.h
-	Debugger/WebSocket/CPUCoreSubscriber.cpp
-	Debugger/WebSocket/CPUCoreSubscriber.h
-	Debugger/WebSocket/DisasmSubscriber.cpp
-	Debugger/WebSocket/DisasmSubscriber.h
-	Debugger/WebSocket/GameBroadcaster.cpp
-	Debugger/WebSocket/GameBroadcaster.h
-	Debugger/WebSocket/GameSubscriber.cpp
-	Debugger/WebSocket/GameSubscriber.h
-	Debugger/WebSocket/ClientConfigSubscriber.cpp
-	Debugger/WebSocket/ClientConfigSubscriber.h
-	Debugger/WebSocket/GPUBufferSubscriber.cpp
-	Debugger/WebSocket/GPUBufferSubscriber.h
-	Debugger/WebSocket/GPURecordSubscriber.cpp
-	Debugger/WebSocket/GPURecordSubscriber.h
-	Debugger/WebSocket/GPUStatsSubscriber.cpp
-	Debugger/WebSocket/GPUStatsSubscriber.h
-	Debugger/WebSocket/HLESubscriber.cpp
-	Debugger/WebSocket/HLESubscriber.h
-	Debugger/WebSocket/InputBroadcaster.cpp
-	Debugger/WebSocket/InputBroadcaster.h
-	Debugger/WebSocket/InputSubscriber.cpp
-	Debugger/WebSocket/InputSubscriber.h
-	Debugger/WebSocket/LogBroadcaster.cpp
-	Debugger/WebSocket/LogBroadcaster.h
-	Debugger/WebSocket/MemoryInfoSubscriber.cpp
-	Debugger/WebSocket/MemoryInfoSubscriber.h
-	Debugger/WebSocket/MemorySubscriber.cpp
-	Debugger/WebSocket/MemorySubscriber.h
-	Debugger/WebSocket/ReplaySubscriber.cpp
-	Debugger/WebSocket/ReplaySubscriber.h
-	Debugger/WebSocket/SteppingBroadcaster.cpp
-	Debugger/WebSocket/SteppingBroadcaster.h
-	Debugger/WebSocket/SteppingSubscriber.cpp
-	Debugger/WebSocket/SteppingSubscriber.h
-	Debugger/WebSocket/WebSocketUtils.cpp
-	Debugger/WebSocket/WebSocketUtils.h
 	Dialog/PSPDialog.cpp
 	Dialog/PSPDialog.h
 	Dialog/PSPGamedataInstallDialog.cpp
@@ -340,7 +327,9 @@ add_library(Core STATIC
 	Dialog/PSPNetconfDialog.cpp
 	Dialog/PSPNetconfDialog.h
 	Dialog/PSPNpSigninDialog.cpp
+	Dialog/PSPHtmlViewerDialog.cpp
 	Dialog/PSPNpSigninDialog.h
+	Dialog/PSPHtmlViewerDialog.h
 	Dialog/PSPOskDialog.cpp
 	Dialog/PSPOskDialog.h
 	Dialog/PSPOskConstants.cpp
@@ -362,14 +351,14 @@ add_library(Core STATIC
 	ELF/PrxDecrypter.h
 	ELF/ParamSFO.cpp
 	ELF/ParamSFO.h
-	EmuThread.cpp
-	EmuThread.h
 	FFMPEGCompat.h
 	FileSystems/tlzrc.cpp
 	FileSystems/BlobFileSystem.cpp
 	FileSystems/BlobFileSystem.h
 	FileSystems/BlockDevices.cpp
 	FileSystems/BlockDevices.h
+	FileSystems/CSOCompress.cpp
+	FileSystems/CSOCompress.h
 	FileSystems/DirectoryFileSystem.cpp
 	FileSystems/DirectoryFileSystem.h
 	FileSystems/FileSystem.h
@@ -382,26 +371,37 @@ add_library(Core STATIC
 	FileSystems/VirtualDiscFileSystem.h
 	Font/PGF.cpp
 	Font/PGF.h
+	HLE/ErrorCodes.h
 	HLE/FunctionWrappers.h
 	HLE/HLE.cpp
 	HLE/HLE.h
+	HLE/HLEUtil.h
 	HLE/ReplaceTables.cpp
 	HLE/ReplaceTables.h
 	HLE/HLEHelperThread.cpp
 	HLE/HLEHelperThread.h
 	HLE/HLETables.cpp
 	HLE/HLETables.h
+	HLE/KernelThreadDebugInterface.h
 	HLE/KernelWaitHelpers.h
 	HLE/PSPThreadContext.h
 	HLE/KUBridge.h
 	HLE/KUBridge.cpp
+	HLE/SystemCtrl.h
+	HLE/SystemCtrl.cpp
+	HLE/sceSysreg.h
+	HLE/sceSysreg.cpp
 	HLE/Plugins.h
 	HLE/Plugins.cpp
+	HLE/PopsBoot.cpp
+	HLE/PopsBoot.h
 	HLE/ThreadQueueList.h
 	HLE/__sceAudio.cpp
 	HLE/__sceAudio.h
 	HLE/sceAdler.cpp
 	HLE/sceAdler.h
+	HLE/sceAmctrl.cpp
+	HLE/sceAmctrl.h
 	HLE/AtracBase.h
 	HLE/AtracCtx.cpp
 	HLE/AtracCtx.h
@@ -421,6 +421,8 @@ add_library(Core STATIC
 	HLE/sceAudio.h
 	HLE/sceCcc.h
 	HLE/sceCcc.cpp
+	HLE/sceChkreg.cpp
+	HLE/sceChkreg.h
 	HLE/sceChnnlsv.cpp
 	HLE/sceChnnlsv.h
 	HLE/sceCtrl.cpp
@@ -479,8 +481,12 @@ add_library(Core STATIC
 	HLE/sceKernelTime.h
 	HLE/sceKernelVTimer.cpp
 	HLE/sceKernelVTimer.h
+	HLE/sceVideocodec.cpp
+	HLE/sceVideocodec.h
 	HLE/sceMpeg.cpp
 	HLE/sceMpeg.h
+	HLE/sceMpegbase.cpp
+	HLE/sceMpegbase.h
 	HLE/sceNet.cpp
 	HLE/sceNet.h
 	HLE/sceNet_lib.cpp
@@ -489,7 +495,6 @@ add_library(Core STATIC
 	HLE/NetAdhocCommon.h
 	HLE/sceNetAdhoc.cpp
 	HLE/sceNetAdhoc.h
-	${aemu_postoffice}
 	HLE/sceNetAdhocMatching.cpp
 	HLE/sceNetAdhocMatching.h
 	HLE/sceNetInet.cpp
@@ -498,12 +503,18 @@ add_library(Core STATIC
 	HLE/sceNetApctl.h
 	HLE/sceNetResolver.cpp
 	HLE/sceNetResolver.h
+	HLE/AdhocTransport.h
+	HLE/AdhocTransportP2P.cpp
+	HLE/AdhocTransportRelay.cpp
+	HLE/AdhocTransportNetSim.cpp
 	HLE/proAdhoc.h
 	HLE/proAdhoc.cpp
 	HLE/proAdhocServer.h
 	HLE/proAdhocServer.cpp
 	HLE/sceOpenPSID.cpp
 	HLE/sceOpenPSID.h
+	HLE/sceResmgr.cpp
+	HLE/sceResmgr.h
 	HLE/sceP3da.cpp
 	HLE/sceP3da.h
 	HLE/sceMt19937.cpp
@@ -554,6 +565,8 @@ add_library(Core STATIC
 	HLE/sceUtility.h
 	HLE/sceVaudio.cpp
 	HLE/sceVaudio.h
+	HLE/sceVshBridge.cpp
+	HLE/sceVshBridge.h
 	HLE/scePspNpDrm_user.cpp
 	HLE/scePspNpDrm_user.h
 	HLE/sceNp.cpp
@@ -575,8 +588,16 @@ add_library(Core STATIC
 	HW/Camera.h
 	HW/Display.cpp
 	HW/Display.h
-	HW/GranularMixer.cpp
-	HW/GranularMixer.h
+	HW/GpioMMIO.cpp
+	HW/GpioMMIO.h
+	HW/MeMMIO.cpp
+	HW/MeMMIO.h
+	HW/MMIO.cpp
+	HW/MMIO.h
+	HW/PopsMMIO.cpp
+	HW/PopsMMIO.h
+	HW/AvcDecoder.cpp
+	HW/AvcDecoder.h
 	HW/MediaEngine.cpp
 	HW/MediaEngine.h
 	HW/MpegDemux.cpp
@@ -587,8 +608,6 @@ add_library(Core STATIC
 	HW/SasAudio.h
 	HW/SasReverb.cpp
 	HW/SasReverb.h
-	HW/StereoResampler.cpp
-	HW/StereoResampler.h
 	Loaders.cpp
 	Loaders.h
 	FileLoaders/CachingFileLoader.cpp
@@ -599,6 +618,8 @@ add_library(Core STATIC
 	FileLoaders/HTTPFileLoader.h
 	FileLoaders/LocalFileLoader.cpp
 	FileLoaders/LocalFileLoader.h
+	FileLoaders/PS1EbootFileLoader.cpp
+	FileLoaders/PS1EbootFileLoader.h
 	FileLoaders/RamCachingFileLoader.cpp
 	FileLoaders/RamCachingFileLoader.h
 	FileLoaders/RetryingFileLoader.cpp
@@ -617,38 +638,38 @@ add_library(Core STATIC
 	MIPS/MIPSDis.h
 	MIPS/MIPSDisVFPU.cpp
 	MIPS/MIPSDisVFPU.h
-	MIPS/MIPSInt.cpp
-	MIPS/MIPSInt.h
-	MIPS/MIPSIntVFPU.cpp
-	MIPS/MIPSIntVFPU.h
+	MIPS/Interpreter.cpp
+	MIPS/Interpreter.h
+	MIPS/InterpreterDispatch.cpp
+	MIPS/InterpreterDispatch.h
+	MIPS/InterpreterVFPU.cpp
+	MIPS/InterpreterVFPU.h
 	MIPS/MIPSStackWalk.cpp
 	MIPS/MIPSStackWalk.h
 	MIPS/MIPSTables.cpp
 	MIPS/MIPSTables.h
 	MIPS/MIPSVFPUUtils.cpp
 	MIPS/MIPSVFPUUtils.h
-	MIPS/MIPSVFPUFallbacks.cpp
-	MIPS/MIPSVFPUFallbacks.h
-	MIPS/MIPSAsm.cpp
-	MIPS/MIPSAsm.h
 	MIPS/MIPSTracer.cpp
 	MIPS/MIPSTracer.h
+	MIPS/MeCore.cpp
+	MIPS/MeCore.h
 	MIPS/JitCommon/JitCommon.cpp
 	MIPS/JitCommon/JitCommon.h
-	MIPS/JitCommon/JitBlockCache.cpp
+	MIPS/JitCommon/JitProfiler.cpp
+	MIPS/JitCommon/JitProfiler.h
 	MIPS/JitCommon/JitBlockCache.h
 	MIPS/JitCommon/JitState.cpp
 	MIPS/JitCommon/JitState.h
 	Util/DisArm64.h
 	Util/DisArm64.cpp
-	MIPS/fake/FakeJit.cpp
-	MIPS/fake/FakeJit.h
 	MemFault.cpp
 	MemFault.h
 	MemMap.cpp
 	MemMap.h
 	MemMapFunctions.cpp
 	MemMapHelpers.h
+	Opcode.h
 	PSPLoaders.cpp
 	PSPLoaders.h
 	Reporting.cpp
@@ -663,14 +684,15 @@ add_library(Core STATIC
 	Screenshot.h
 	System.cpp
 	System.h
+	x360_compat.h
 	Util/AtracTrack.cpp
 	Util/AtracTrack.h
 	Util/AudioFormat.cpp
 	Util/AudioFormat.h
-	Util/GameManager.cpp
-	Util/GameManager.h
 	Util/MemStick.cpp
+	Util/StorageTest.cpp
 	Util/MemStick.h
+	Util/StorageTest.h
 	Util/GameDB.cpp
 	Util/GameDB.h
 	Util/PathUtil.cpp
@@ -681,10 +703,14 @@ add_library(Core STATIC
 	Util/BlockAllocator.h
 	Util/PPGeDraw.cpp
 	Util/PPGeDraw.h
+	Util/KL4E.cpp
+	Util/KL4E.h
+	Util/PSARUnpack.cpp
+	Util/PSARUnpack.h
+	Util/PkgUnpack.cpp
+	Util/PkgUnpack.h
 	Util/RecentFiles.cpp
 	Util/RecentFiles.h
-	Util/VideoPlayer.cpp
-	Util/VideoPlayer.h
 	${CMAKE_SOURCE_DIR}/ext/disarm.cpp
 	${CMAKE_SOURCE_DIR}/ext/disarm.h
 	${CMAKE_SOURCE_DIR}/ext/riscv-disas.cpp
@@ -713,8 +739,8 @@ endif()
 
 list(APPEND CoreExtraLibs armips)
 
-target_link_libraries(Core GPU Common chdr kirk cityhash sfmt19937 xbrz xxhash rcheevos minimp3 at3_standalone lua
-	${CoreExtraLibs} ${CMAKE_DL_LIBS})
+target_link_libraries(Core GPU Common chdr kirk cityhash sfmt19937 xbrz xxhash libdeflate rcheevos at3_standalone lua
+	aemu_postoffice_client aemu_postoffice_server ${CoreExtraLibs} ${CMAKE_DL_LIBS})
 
 # Winsock
 if(WIN32)
@@ -738,21 +764,13 @@ if(FFmpeg_FOUND)
 		FFmpeg::avcodec
 		FFmpeg::avformat
 		FFmpeg::avutil
-		FFmpeg::swresample
 		FFmpeg::swscale
 		${ZLIB_LIBRARY}
 	)
 elseif(BUILD_BUNDLED_FFMPEG)
 	target_compile_definitions(Core PRIVATE USE_FFMPEG=1)
 	set_target_properties(Core PROPERTIES NO_SYSTEM_FROM_IMPORTED true)
-	target_link_libraries(Core
-		avcodec
-		avformat
-		avutil
-		swresample
-		swscale
-		${ZLIB_LIBRARY}
-	)
+	target_link_libraries(Core ffmpeg)
 endif()
 
 # Discord integration
@@ -791,7 +809,11 @@ if (WIN32)
 	set(WIN_VERSION_CMD COMMAND ${CMAKE_SOURCE_DIR}/Windows/git-version-gen.cmd PPSSPPWindows)
 endif()
 
+# BYPRODUCTS tells Ninja that this writes git-version.cpp, so it checks the file again after the
+# command has run. Otherwise it only sees the timestamp from before the build, and the object is
+# recompiled a build late, if at all. The file is only rewritten when the version changes.
 add_custom_command(OUTPUT something_that_never_exists
+	BYPRODUCTS ${CMAKE_BINARY_DIR}/git-version.cpp
 	COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
 		-DOUTPUT_DIR=${CMAKE_BINARY_DIR}
 		-P ${CMAKE_SOURCE_DIR}/git-version.cmake
@@ -801,3 +823,11 @@ set_source_files_properties(${CMAKE_BINARY_DIR}/git-version.cpp
 	PROPERTIES GENERATED TRUE
 	SKIP_AUTOMOC ON)
 add_dependencies(Core GitVersion)
+
+# No fused multiply-adds in CPU emulation unless written explicitly, so its float results are the
+# same on every CPU. Elsewhere (the vertex decoder, say) they're fine. MSVC doesn't fuse by default.
+if(NOT MSVC)
+	get_target_property(CoreCPUSources Core SOURCES)
+	list(FILTER CoreCPUSources INCLUDE REGEX "^MIPS/")
+	set_source_files_properties(${CoreCPUSources} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()

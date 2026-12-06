@@ -7,7 +7,6 @@
 #include "Common/System/System.h"
 #include "Common/Log.h"
 
-#include "Core/Config.h"
 #include "Core/KeyMap.h"
 #include "SDL/SDLJoystick.h"
 
@@ -25,11 +24,10 @@ SDLJoystick::SDLJoystick(bool init_SDL ) : registeredAsEventHandler(false) {
 	}
 
 	const char *dbPath = "gamecontrollerdb.txt";
-	INFO_LOG(Log::System, "loading control pad mappings from %s:", dbPath);
-
 	size_t size;
 	u8 *mappingData = g_VFS.ReadFile(dbPath, &size);
 	if (mappingData) {
+		DEBUG_LOG(Log::System, "loading control pad mappings from '%s'", dbPath);
 		SDL_IOStream *io = SDL_IOFromConstMem(mappingData, size);
 		if (SDL_AddGamepadMappingsFromIO(io, true) == -1) {
 			ERROR_LOG(Log::System, "Failed to read mapping data - corrupt?");
@@ -93,7 +91,7 @@ void SDLJoystick::setUpController(SDL_JoystickID deviceID) {
 			KeyMap::NotifyPadConnected((InputDeviceID)deviceID, std::string(pszGUID) + ": " + SDL_GetGamepadName(controller));
 			char *mapping = SDL_GetGamepadMapping(controller);
 			if (!mapping) {
-				WARN_LOG(Log::System, "Could not find mapping in SDL2 controller database");
+				WARN_LOG(Log::System, "Could not find mapping in SDL controller database");
 			} else {
 				INFO_LOG(Log::System, "SUCCESS, mapping is: %s", mapping);
 				SDL_free(mapping);
@@ -168,6 +166,56 @@ InputKeyCode SDLJoystick::getKeycodeForButton(SDL_GamepadButton button) {
 	}
 }
 
+// The same axes the other platforms' default pad mappings use.
+InputAxis SDLJoystick::getAxisForGamepadAxis(SDL_GamepadAxis axis) {
+	switch (axis) {
+	case SDL_GAMEPAD_AXIS_LEFTX: return JOYSTICK_AXIS_X;
+	case SDL_GAMEPAD_AXIS_LEFTY: return JOYSTICK_AXIS_Y;
+	case SDL_GAMEPAD_AXIS_RIGHTX: return JOYSTICK_AXIS_Z;
+	case SDL_GAMEPAD_AXIS_RIGHTY: return JOYSTICK_AXIS_RZ;
+	case SDL_GAMEPAD_AXIS_LEFT_TRIGGER: return JOYSTICK_AXIS_LTRIGGER;
+	case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: return JOYSTICK_AXIS_RTRIGGER;
+	default: return JOYSTICK_AXIS_MAX;
+	}
+}
+
+void SDLJoystick::RemapLegacyAxisMappings() {
+	// We used to cast the SDL_GamepadAxis value straight to InputAxis, so saved mappings name
+	// the axes whose numbers happen to match. Nothing on pad 0 sends those axes any more.
+	static const KeyMap::AxisRemap remaps[] = {
+		{ (InputAxis)SDL_GAMEPAD_AXIS_RIGHTX, JOYSTICK_AXIS_Z },
+		{ (InputAxis)SDL_GAMEPAD_AXIS_RIGHTY, JOYSTICK_AXIS_RZ },
+		{ (InputAxis)SDL_GAMEPAD_AXIS_LEFT_TRIGGER, JOYSTICK_AXIS_LTRIGGER },
+		{ (InputAxis)SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, JOYSTICK_AXIS_RTRIGGER },
+	};
+	KeyMap::SetLegacyAxisRemap(DEVICE_ID_PAD_0, remaps, ARRAY_SIZE(remaps));
+}
+
+// Called when a pad is disconnected - we won't be getting any more up events from it.
+void SDLJoystick::releaseAllKeys() {
+	for (int i = 0; i < SDL_GAMEPAD_BUTTON_COUNT; i++) {
+		const InputKeyCode code = getKeycodeForButton((SDL_GamepadButton)i);
+		if (code == NKCODE_UNKNOWN) {
+			continue;
+		}
+		KeyInput key{};
+		key.deviceId = DEVICE_ID_PAD_0;
+		key.keyCode = code;
+		key.flags = KeyInputFlags::UP;
+		NativeKey(key);
+	}
+
+	// Zero every axis we've actually sent a value for, so sticks and triggers recenter.
+	for (auto &[key, value] : prevAxisValue_) {
+		AxisInput axis{};
+		axis.deviceId = key.first;
+		axis.axisId = key.second;
+		axis.value = 0.0f;
+		NativeAxis(&axis, 1);
+	}
+	prevAxisValue_.clear();
+}
+
 void SDLJoystick::ProcessInput(const SDL_Event &event){
 	switch (event.type) {
 	case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
@@ -188,7 +236,10 @@ void SDLJoystick::ProcessInput(const SDL_Event &event){
 	{
 		const int padId = 0;  // previously getDeviceIndex(event.gaxis.which), but for now we force all pads to pad0 for config compatibility.
 		InputDeviceID deviceId = DEVICE_ID_PAD_0 + padId;
-		InputAxis axisId = (InputAxis)event.gaxis.axis;
+		const InputAxis axisId = getAxisForGamepadAxis((SDL_GamepadAxis)event.gaxis.axis);
+		if (axisId == JOYSTICK_AXIS_MAX) {
+			break;
+		}
 		float value = event.gaxis.value * (1.f / 32767.f);
 		if (value > 1.0f) value = 1.0f;
 		if (value < -1.0f) value = -1.0f;
@@ -212,6 +263,11 @@ void SDLJoystick::ProcessInput(const SDL_Event &event){
 				SDL_CloseGamepad(*it);
 				controllerDeviceMap.erase(event.gdevice.which);
 				controllers.erase(it);
+				// Otherwise whatever was held when the pad vanished stays held forever, which
+				// tends to walk the player off a cliff. Note that we map every pad to pad 0,
+				// so we can't release just the one that went away.
+				releaseAllKeys();
+				KeyMap::NotifyPadDisconnected(DEVICE_ID_PAD_0);
 				break;
 			}
 		}

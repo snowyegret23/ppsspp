@@ -133,6 +133,15 @@ static inline float32x4_t vdupq_laneq_f32(float32x4_t vec, int lane) {
 	}
 }
 
+static inline int32x4_t vdupq_laneq_s32(int32x4_t vec, int lane) {
+	switch (lane & 3) {
+	case 0: return vdupq_lane_s32(vget_low_s32(vec), 0);
+	case 1: return vdupq_lane_s32(vget_low_s32(vec), 1);
+	case 2: return vdupq_lane_s32(vget_high_s32(vec), 0);
+	default: return vdupq_lane_s32(vget_high_s32(vec), 1);
+	}
+}
+
 #define vfmaq_laneq_f32 vmlaq_laneq_f32
 
 static inline uint32x4_t vcgezq_f32(float32x4_t v) {
@@ -197,17 +206,17 @@ inline __m128i _mm_mullo_epi32_SSE2(const __m128i v0, const __m128i v1) {
 inline __m128i _mm_max_epu16_SSE2(const __m128i v0, const __m128i v1) {
 	return _mm_xor_si128(
 		_mm_max_epi16(
-			_mm_xor_si128(v0, _mm_set1_epi16((int16_t)0x8000)),
-			_mm_xor_si128(v1, _mm_set1_epi16((int16_t)0x8000))),
-		_mm_set1_epi16((int16_t)0x8000));
+			_mm_xor_si128(v0, _mm_set1_epi16((int16_t)(uint16_t)0x8000)),
+			_mm_xor_si128(v1, _mm_set1_epi16((int16_t)(uint16_t)0x8000))),
+		_mm_set1_epi16((int16_t)(uint16_t)0x8000));
 }
 
 inline __m128i _mm_min_epu16_SSE2(const __m128i v0, const __m128i v1) {
 	return _mm_xor_si128(
 		_mm_min_epi16(
-			_mm_xor_si128(v0, _mm_set1_epi16((int16_t)0x8000)),
-			_mm_xor_si128(v1, _mm_set1_epi16((int16_t)0x8000))),
-		_mm_set1_epi16((int16_t)0x8000));
+			_mm_xor_si128(v0, _mm_set1_epi16((int16_t)(uint16_t)0x8000)),
+			_mm_xor_si128(v1, _mm_set1_epi16((int16_t)(uint16_t)0x8000))),
+		_mm_set1_epi16((int16_t)(uint16_t)0x8000));
 }
 
 // SSE2 replacement for half of a _mm_packus_epi32 but without the saturation.

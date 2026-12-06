@@ -15,6 +15,10 @@
 // Official git repository and contact information can be found at
 // https://github.com/hrydgard/ppsspp and http://www.ppsspp.org/.
 
+#include "ppsspp_config.h"
+#if PPSSPP_PLATFORM(SWITCH)
+#include <strings.h>  // strcasecmp: newlib does not reach it through the headers below
+#endif
 #include "Common/Log.h"
 #include "Common/Math/expression_parser.h"
 #include "Common/StringUtils.h"
@@ -683,12 +687,12 @@ uint32_t GEExpressionFunctions::getReferenceValue(uint32_t referenceIndex) {
 		return 0;
 	case GEReferenceIndex::OP:
 		if (gpu_->GetCurrentDisplayList(list)) {
-			return Memory::Read_U32(list.pc);
+			return Memory::IsValid4AlignedAddress(list.pc) ? Memory::ReadUnchecked_U32(list.pc) : 0;
 		}
 		return 0;
 	case GEReferenceIndex::DATA:
 		if (gpu_->GetCurrentDisplayList(list)) {
-			return Memory::Read_U32(list.pc) & 0x00FFFFFF;
+			return Memory::IsValid4AlignedAddress(list.pc) ? Memory::ReadUnchecked_U32(list.pc) & 0x00FFFFFF : 0;
 		}
 		return 0;
 

@@ -22,22 +22,28 @@ public:
 		return draw_;
 	}
 
+	// Called from render thread
 	void ThreadStart() override {
 		renderManager_->ThreadStart(draw_);
 	}
-
-	bool ThreadFrame(bool waitIfEmpty) override {
-		return renderManager_->ThreadFrame(waitIfEmpty);
+	bool ThreadFrame() override {
+		return renderManager_->ThreadFrame();
 	}
-
 	void ThreadEnd() override {
 		renderManager_->ThreadEnd();
 	}
-protected:
-	void BeginShutdownSurface() override {
-		renderManager_->SetSkipGLCalls();
+
+	// Call from emu thread
+	void NotifyEmuThreadExit() override {
+		renderManager_->NotifyEmuThreadExit();
 	}
-private:
+
+protected:
+	// Whether the subclass can set the swap interval (SetSwapIntervalFunction), which PresentMode::IMMEDIATE needs.
+	virtual bool CanChangeSwapInterval() const { return false; }
+
+	// Protected rather than private so a subclass that owns the real context (see
+	// android/jni/AndroidEGLGraphicsContext.h) can hook up a swap function.
 	Draw::DrawContext *draw_ = nullptr;
 	GLRenderManager *renderManager_ = nullptr;
 };

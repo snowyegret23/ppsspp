@@ -6,7 +6,9 @@
 #include <unordered_map>
 #include <vector>
 #include <string>
+#include <cstdint>
 
+#include "ppsspp_config.h"
 #include "Common/Common.h"
 #include "Common/Input/KeyCodes.h"
 #include "Common/Log.h"
@@ -139,6 +141,7 @@ enum class TouchInputFlags {
 	MOUSE = 1 << 5,  // Identifies that this touch event came from a mouse. Id is now set to the mouse button for DOWN/UP commands.
 	RELEASE_ALL = 1 << 6,  // Useful for app focus switches when events may be lost.
 	HOVER = 1 << 7,
+	VR_POINTER = 1 << 8,  // Comes from a VR controller's pointer (with MOUSE), which jitters a lot more than a mouse.
 
 	// These are the Android getToolType() codes, shifted by 10. Unused currently.
 	// TOOL_MASK = 7 << 10,
@@ -177,13 +180,28 @@ enum class KeyInputFlags {
 	ModShift = 1 << 6,
 	ModAlt = 1 << 7,
 	ModMeta = 1 << 8,  // Windows key, command key, etc.
+
+	// A wheel event whose direction the OS has reversed for "natural" scrolling, so it's the opposite
+	// of the fingers' movement. Scrolling should follow it; things like zooming may want to undo it.
+	WHEEL_FLIPPED = 1 << 9,
 };
 
 ENUM_CLASS_BITOPS(KeyInputFlags);
 
+// The modifier for standard shortcuts like copy and paste: Cmd on Apple platforms, Ctrl elsewhere.
+#if PPSSPP_PLATFORM(MAC) || PPSSPP_PLATFORM(IOS)
+constexpr KeyInputFlags KEY_MOD_SHORTCUT = KeyInputFlags::ModMeta;
+#else
+constexpr KeyInputFlags KEY_MOD_SHORTCUT = KeyInputFlags::ModCtrl;
+#endif
+
+// What one notch of a mouse wheel reports as its delta, on every backend (Windows' WHEEL_DELTA).
+// Touchpads and high resolution wheels send fractions of it.
+constexpr int WHEEL_DELTA_PER_NOTCH = 120;
+
 struct KeyInput {
 	KeyInput() {}
-	// These utility constructors are used a lot in SDL/Qt.
+	// These utility constructors are used a lot in SDL.
 	KeyInput(InputDeviceID devId, InputKeyCode code, KeyInputFlags fl) : deviceId(devId), keyCode(code), flags(fl) {}
 	KeyInput(InputDeviceID devId, int unicode) : deviceId(devId), unicodeChar(unicode), flags(KeyInputFlags::CHAR) {}
 	InputDeviceID deviceId;
@@ -193,7 +211,8 @@ struct KeyInput {
 	};
 	KeyInputFlags flags;
 
-	// Used by mousewheel events. The delta is packed in the upper 16 bits of flags.
+	// Used by mousewheel events. The delta is packed in the upper 16 bits of flags, in units of
+	// WHEEL_DELTA_PER_NOTCH, and is always positive (the key code gives the direction).
 	// TODO: Move mousewheel events to TouchInput?
 	int Delta() const {
 		return (s32)flags >> 16;
@@ -225,3 +244,45 @@ int GetAnalogYDirection(InputDeviceID deviceId);
 
 // Gross hack unfortunately.
 extern bool g_IsMappingMouseInput;
+
+// General helper for backends that use different types of touch IDs.
+// Warning: If it can't map, IDs come out as -1.
+class TouchMapper {
+public:
+	struct Touch {
+		bool inUse = false;
+		uint64_t uid = 0;
+	};
+
+	int TouchId(uint64_t touch) {
+		for (int touchIx = 0; touchIx < maxTouches; touchIx++)
+			if (touches[touchIx].inUse && touches[touchIx].uid == touch)
+				return touchIx;
+		return -1;
+	}
+
+	int AddNewTouch(uint64_t touch) {
+		for (int touchIx = 0; touchIx < maxTouches; touchIx++) {
+			if (!touches[touchIx].inUse) {
+				touches[touchIx].inUse = true;
+				touches[touchIx].uid = touch;
+				return touchIx;
+			}
+		}
+		return -1;
+	}
+
+	int RemoveTouch(unsigned touch) {
+		for (int touchIx = 0; touchIx < maxTouches; touchIx++) {
+			if (touches[touchIx].inUse && touches[touchIx].uid == touch) {
+				touches[touchIx].inUse = false;
+				return touchIx;
+			}
+		}
+		return -1;
+	}
+
+private:
+	enum { maxTouches = 10 };
+	Touch touches[maxTouches]{};
+};

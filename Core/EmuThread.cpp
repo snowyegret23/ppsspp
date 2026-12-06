@@ -13,7 +13,10 @@
 #include "Common/Log.h"
 #include "Common/StringUtils.h"
 #include "Common/GPU/GraphicsContext.h"
+#include "Common/System/Display.h"
 #include "Common/Thread/ThreadUtil.h"
+#include "Common/TimeUtil.h"
+#include "Common/VR/PPSSPPVR.h"
 
 #include "Core/EmuThread.h"
 #include "Core/Core.h"
@@ -36,9 +39,11 @@ bool MainThread_Ready() {
 	return g_inLoop;
 }
 
-static void EmuThreadFunc(GraphicsContext *graphicsContext, Application *application, std::function<void()> postFrame) {
+static void EmuThreadFunc(GraphicsContext *graphicsContext, Application *application, std::function<bool (GraphicsContext *)> frame) {
 	INFO_LOG(Log::G3D, "Entering separate emu thread");
 	SetCurrentThreadName("EmuThread");
+
+	g_emuThreadState = EmuThreadState::RUNNING;
 
 	AndroidJNIThreadContext context;
 
@@ -55,74 +60,67 @@ static void EmuThreadFunc(GraphicsContext *graphicsContext, Application *applica
 		// We're here again, so the game quit.  Restart Run() which controls the UI.
 		// This way they can load a new game.
 		// This normally calls NativeFrame()
-		application->Frame(graphicsContext);
-		if (postFrame) {
-			postFrame();
-		}
-		if (GetUIState() == UISTATE_EXIT) {
+		if (!frame(graphicsContext)) {
 			g_emuThreadState = EmuThreadState::QUIT_REQUESTED;
 		}
 	}
 
 	INFO_LOG(Log::System, "emuThreadState was set to QUIT_REQUESTED, left EmuThreadFunc loop. Setting state to STOPPED.");
 
-	g_emuThreadState = EmuThreadState::STOPPED;
-
 	// This normally calls NativeShutdownGraphics()
 	application->ShutdownGraphics(graphicsContext);
 	delete application;
 
 	INFO_LOG(Log::System, "Leaving separate emu thread");
+
+	g_emuThreadState = EmuThreadState::STOPPED;
 }
 
-std::thread EmuThread_Start(GraphicsContext *graphicsContext, Application *application, std::function<void()> postFrame) {
+std::thread EmuThread_Start(GraphicsContext *graphicsContext, Application *application, std::function<bool(GraphicsContext *)> frame) {
+	INFO_LOG(Log::System, "EmuTread_Start");
 	_dbg_assert_(g_emuThreadState == EmuThreadState::STOPPED);
-	g_emuThreadState = EmuThreadState::RUNNING;
-	std::thread emuThread = std::thread(&EmuThreadFunc, graphicsContext, application, postFrame);
+	// Before the emu thread exists: ThreadStart sets up state that NativeInitGraphics reads (the GL
+	// strings for reporting), and resets the exit flags the emu thread sets.
 	graphicsContext->ThreadStart();
-	return emuThread;
+	return std::thread(&EmuThreadFunc, graphicsContext, application, frame);
+}
+
+// This is useful when the render thread is in control.
+void EmuThread_RequestExit() {
+	INFO_LOG(Log::System, "EmuTread_RequestExit");
+	if (g_emuThreadState == EmuThreadState::RUNNING) {
+		g_emuThreadState = EmuThreadState::QUIT_REQUESTED;
+	} else {
+		INFO_LOG(Log::System, "EmuTread_RequestExit: g_emuThreadState was not RUNNING, so not requesting exit.");
+	}
 }
 
 void EmuThread_Join(GraphicsContext *graphicsContext, std::thread &emuThread) {
-	const EmuThreadState state = g_emuThreadState;
-	if (state != EmuThreadState::QUIT_REQUESTED &&
-		state != EmuThreadState::STOPPED) {
-		g_emuThreadState = EmuThreadState::QUIT_REQUESTED;
-	}
-	_dbg_assert_(emuThread.joinable());
+	INFO_LOG(Log::System, "EmuTread_Join");
 	if (graphicsContext->NeedsSeparateEmuThread()) {
-		graphicsContext->ThreadFrameUntilCondition([] {
-			// Need to keep eating frames to allow the EmuThread to exit correctly.
-			return g_emuThreadState == EmuThreadState::STOPPED;
-		});
+		EmuThread_RequestExit();
+		while (graphicsContext->ThreadFrame()) {}
 	}
-	graphicsContext->ThreadEnd();
 	emuThread.join();
 	emuThread = std::thread();
+	graphicsContext->ThreadEnd();
 }
 
-bool RunMainLoop(GraphicsContext *graphicsContext, Application *application, std::function<bool()> runCondition, std::function<void()> postFrame) {
-	// This is the main thread. the graphics contexts will spawn and handle its own threads if needed.
+bool RunMainLoop(GraphicsContext *graphicsContext, Application *application, std::function<bool(GraphicsContext *)> frame) {
+	// This is the main loop for graphics context that handle their own threading.
 	// InitFromRenderThread/ShutdownFromRenderThread are not used.
 
 	application->InitGraphics(graphicsContext);
-	// NativeResized();
-
-	DEBUG_LOG(Log::Boot, "Done.");
 
 	g_inLoop = true;
 
-	while (runCondition()) {
-		// We're here again, so the game quit.  Restart Run() which controls the UI.
-		// This way they can load a new game.
-		application->Frame(graphicsContext);
-		postFrame();
-	}
-	Core_Stop();
+	while (frame(graphicsContext)) {}
 
-	// Process the shutdown.  Without this, non-GL delays 800ms on shutdown.
+	// NOTE: Don't call stuff like Core_Stop here. On Android, we fully shut down graphics when you switch away from the app,
+	// then boot it up again when returning. That means stopping this thread and restarting it.
+
+	// Process the shutdown.  Without this, non-GL delays 800ms on shutdown. TODO: is this still an issue?
 	Core_StateProcessed();
-	application->Frame(graphicsContext);
 
 	g_inLoop = false;
 
@@ -131,50 +129,65 @@ bool RunMainLoop(GraphicsContext *graphicsContext, Application *application, std
 	return true;
 }
 
+void RunGraphicsLoop(GraphicsContext *graphicsContext, Application *application, std::function<bool(GraphicsContext *)> frame, std::function<bool()> shouldExit) {
+	if (!graphicsContext->NeedsSeparateEmuThread()) {
+		// The backend spawns its own render thread, so this thread is simply where emulation runs.
+		SetCurrentThreadName("EmuThread");
+		if (!IsVREnabled()) {
+			RunMainLoop(graphicsContext, application, frame);
+			return;
+		}
+		// Vulkan VR. The frame begins here, so its view poses are there for the emulator's uniforms,
+		// and the render thread ends it once it's submitted. While the session is idle, nothing runs.
+		RunMainLoop(graphicsContext, application, [&](GraphicsContext *ctx) {
+			while (!StartVRRender()) {
+				if (shouldExit && shouldExit()) {
+					return false;
+				}
+				sleep_ms(16, "vr-session-idle");
+			}
+			const bool result = frame(ctx);
+			UpdateVRInput(g_Config.bHapticFeedback, g_display.dpi_scale_x, g_display.dpi_scale_y);
+			return result;
+		});
+		return;
+	}
+
+	// OpenGL wants its API calls on the thread its context is current on, which is this one. So
+	// this thread becomes the render thread - all it does is execute the GPU commands the emu
+	// thread queues up - and emulation moves to a thread we spawn here.
+	SetCurrentThreadName("RenderThread");
+
+	g_inLoop = true;
+
+	// EmuThread_Start calls ThreadStart() for us, and EmuThread_Join calls ThreadEnd(), so neither
+	// is called directly here.
+	std::thread emuThread = EmuThread_Start(graphicsContext, application, frame);
+
+	// Normally ThreadFrame() returning false is what gets us out of here - the frame callback
+	// decides emulation is done, and the emu thread's NotifyEmuThreadExit then queues the exit.
+	while (!(shouldExit && shouldExit())) {
+		if (!graphicsContext->ThreadFrame()) {
+			break;
+		}
+	}
+
+	// Also drains whatever the emu thread still had queued, so it can't get stuck waiting on us.
+	EmuThread_Join(graphicsContext, emuThread);
+
+	g_inLoop = false;
+
+	INFO_LOG(Log::System, "RenderThread - joined");
+}
+
 // Call InitAPI and ShutdownAPI outside this!
-bool MainThreadFunc(GraphicsContext *graphicsContext, Application *application, WindowSystem windowSystem, void *windowData1, void *windowData2, std::function<void()> postFrame) {
-	// This is now the render thread, and will spawn the emu thread below.
-	std::string error_string;
-	bool success = graphicsContext->InitSurface(windowSystem, windowData1, windowData2, &error_string);
-	if (!success) {
+bool MainThreadFunc(GraphicsContext *graphicsContext, Application *application, const WindowDesc &windowDesc, std::function<bool(GraphicsContext *)> frame, std::string *errorMessage) {
+	if (!graphicsContext->InitSurface(windowDesc.winsys, windowDesc.data1, windowDesc.data2, errorMessage)) {
+		ERROR_LOG(Log::G3D, "MainThreadFunc: InitSurface failed: %s", errorMessage->c_str());
+		delete application;
 		return false;
 	}
-
-	std::string errorMessage;
-	if (graphicsContext->NeedsSeparateEmuThread()) {
-		SetCurrentThreadName("RenderThread");
-
-		DEBUG_LOG(Log::Boot, "Done.");
-
-		g_inLoop = true;
-		std::thread emuThread = EmuThread_Start(graphicsContext, application, postFrame);
-
-		graphicsContext->ThreadStart();
-		// This thread becomes the render thread.
-		while (true) {
-			if (equals_any(g_emuThreadState, EmuThreadState::QUIT_REQUESTED, EmuThreadState::STOPPED)) {
-				break;
-			}
-			graphicsContext->ThreadFrame(true);
-			if (GetUIState() == UISTATE_EXIT) {
-				break;
-			}
-		}
-		Core_Stop();
-		g_inLoop = false;
-
-		EmuThread_Join(graphicsContext, emuThread);
-
-		graphicsContext->ThreadEnd();
-
-		INFO_LOG(Log::System, "RenderThread - joined");
-
-	} else {
-		SetCurrentThreadName("MainThread");
-
-		RunMainLoop(graphicsContext, application, []() { return GetUIState() != UISTATE_EXIT; }, postFrame);
-	}
-
+	RunGraphicsLoop(graphicsContext, application, frame);
 	graphicsContext->ShutdownSurface();
 	return true;
 }

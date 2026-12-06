@@ -1,10 +1,12 @@
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <thread>
 #include <cstdint>
 #include <string>
+#include <utility>
 
 #include "Common/File/Path.h"
 #include "Common/Net/NetBuffer.h"
@@ -19,9 +21,9 @@ class Connection {
 public:
 	virtual ~Connection();
 
-	explicit Connection(ResolveFunc func) : customResolve_(func) {}
+	explicit Connection(ResolveFunc func) : customResolve_(std::move(func)) {}
 
-	// Inits the sockaddr_in.
+	// Inits the addrinfo chain.
 	bool Resolve(const char *host, int port, DNSType type = DNSType::ANY);
 
 	bool Connect(int maxTries = 2, double timeout = 20.0f, bool *cancelConnect = nullptr);
@@ -55,9 +57,9 @@ bool GetHeaderValue(const std::vector<std::string> &responseHeaders, std::string
 
 class RequestParams {
 public:
-	RequestParams() {}
+	RequestParams() = default;
 	explicit RequestParams(const char *r) : resource(r) {}
-	RequestParams(const std::string &r, const char *a) : resource(r), acceptMime(a) {}
+	RequestParams(std::string r, const char *a) : resource(std::move(r)), acceptMime(a) {}
 
 	std::string resource;
 	const char *acceptMime = "*/*";
@@ -96,10 +98,16 @@ public:
 		httpVersion_ = version;
 	}
 
+	// The most body ReadResponseEntity accepts, before and after decompression.
+	void SetMaxResponseSize(size_t size) {
+		maxResponseSize_ = size;
+	}
+
 protected:
 	std::string userAgent_;
 	const char* httpVersion_;
 	double headerTimeout_ = 900.0;
+	size_t maxResponseSize_ = MAX_RESPONSE_IN_MEMORY;
 };
 
 // Really an asynchronous request.
@@ -110,6 +118,7 @@ public:
 
 	void Start() override;
 	void Join() override;
+	bool Detach() override;
 
 	bool Done() override { return completed_; }
 	bool Failed() const override { return failed_; }
@@ -123,7 +132,9 @@ private:
 	std::string postData_;
 	std::thread thread_;
 	std::string postMime_;
-	bool completed_ = false;
+	// Set last on the download thread, after the result code and buffer. Atomic, so that once
+	// Done() sees it, those are visible too.
+	std::atomic<bool> completed_{false};
 	bool failed_ = false;
 	net::ResolveFunc customResolve_;
 };

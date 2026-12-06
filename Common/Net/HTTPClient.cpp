@@ -1,6 +1,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 
 #include "Common/Net/HTTPClient.h"
 
@@ -75,7 +76,7 @@ bool Connection::Resolve(const char *host, int port, DNSType type) {
 	}
 	
 	std::string err;
-	if (!net::DNSResolve(processedHostname.c_str(), port_str, &resolved_, err, type)) {
+	if (!net::DNSResolve(processedHostname, port_str, &resolved_, err, type)) {
 		WARN_LOG(Log::Net, "Failed to resolve host '%s': '%s' (%s)", host, err.c_str(), DNSTypeAsString(type));
 		// Zero port so that future calls fail.
 		port_ = 0;
@@ -87,10 +88,17 @@ bool Connection::Resolve(const char *host, int port, DNSType type) {
 
 static void FormatAddr(char *addrbuf, size_t bufsize, const addrinfo *info) {
 	switch (info->ai_family) {
-	case AF_INET:
-	case AF_INET6:
-		inet_ntop(info->ai_family, &((sockaddr_in *)info->ai_addr)->sin_addr, addrbuf, bufsize);
+	case AF_INET: {
+		auto sock_addr = (sockaddr_in*)info->ai_addr;
+		inet_ntop(info->ai_family, &(sock_addr)->sin_addr, addrbuf, bufsize);
 		break;
+	}
+	case AF_INET6: {
+		auto sock_addr = (sockaddr_in6*)info->ai_addr;
+		// There's also 'sin6_flowinfo' before 'sin6_addr', so we can't combine these cases into one.
+		inet_ntop(info->ai_family, &(sock_addr)->sin6_addr, addrbuf, bufsize);
+		break;
+	}
 	default:
 		snprintf(addrbuf, bufsize, "(Unknown AF %d)", info->ai_family);
 		break;
@@ -141,7 +149,7 @@ bool Connection::Connect(int maxTries, double timeout, bool *cancelConnect) {
 					if (!unreachable) {
 						ERROR_LOG(Log::HTTP, "connect(%d) call to %s failed (%d: %s)", sock, addrStr, errorCode, errorString.c_str());
 					} else {
-						INFO_LOG(Log::HTTP, "connect(%d): Ignoring unreachable resolved address %s", sock, addrStr);
+						VERBOSE_LOG(Log::HTTP, "connect(%d): Ignoring unreachable resolved address %s", sock, addrStr);
 					}
 					closesocket(sock);
 					continue;
@@ -153,6 +161,18 @@ bool Connection::Connect(int maxTries, double timeout, bool *cancelConnect) {
 				maxfd = sock + 1;
 			}
 		}
+
+		if (sockets.empty()) {
+			// No need to call 'select' if we don't have any plausible sockets.
+			if (cancelConnect && *cancelConnect) {
+				WARN_LOG(Log::Net, "connect: cancelled (2): %s:%d", host_.c_str(), port_);
+				break;
+			}
+			sleep_ms(1, "connect");
+			continue;
+		}
+		// There is at least 1 socket candidate.
+		const fd_set allFds = fds;
 
 		int selectResult = 0;
 		long timeoutHalfSeconds = floor(2 * timeout);
@@ -168,6 +188,8 @@ bool Connection::Connect(int maxTries, double timeout, bool *cancelConnect) {
 			}
 			--timeoutHalfSeconds;
 
+			// select() clears the sockets that aren't ready, so each wait needs a fresh copy.
+			fds = allFds;
 			selectResult = select(maxfd, nullptr, &fds, nullptr, &tv);
 			if (cancelConnect && *cancelConnect) {
 				WARN_LOG(Log::HTTP, "connect: cancelled (1): %s:%d", host_.c_str(), port_);
@@ -177,15 +199,21 @@ bool Connection::Connect(int maxTries, double timeout, bool *cancelConnect) {
 		if (selectResult > 0) {
 			// Something connected.  Pick the first one that did (if multiple.)
 			for (int sock : sockets) {
-				if ((intptr_t)sock_ == -1 && FD_ISSET(sock, &fds)) {
+				// Writable can also mean the attempt failed (refused, say).
+				int soError = 0;
+				socklen_t soErrorLen = sizeof(soError);
+				bool connected = FD_ISSET(sock, &fds) && getsockopt(sock, SOL_SOCKET, SO_ERROR, (char *)&soError, &soErrorLen) == 0 && soError == 0;
+				if ((intptr_t)sock_ == -1 && connected) {
 					sock_ = sock;
 				} else {
 					closesocket(sock);
 				}
 			}
 
-			// Great, now we're good to go.
-			return true;
+			if ((intptr_t)sock_ != -1) {
+				// Great, now we're good to go.
+				return true;
+			}
 		} else {
 			// Fail. Close all the sockets.
 			for (int sock : sockets) {
@@ -220,7 +248,7 @@ namespace http {
 constexpr const char *DEFAULT_USERAGENT = "PPSSPP";
 constexpr const char *HTTP_VERSION = "1.1";
 
-Client::Client(net::ResolveFunc func) : Connection(func) {
+Client::Client(net::ResolveFunc func) : Connection(std::move(func)) {
 	userAgent_ = DEFAULT_USERAGENT;
 	httpVersion_ = HTTP_VERSION;
 }
@@ -261,7 +289,7 @@ static bool DeChunk(Buffer *inbuffer, Buffer *outbuffer, int contentLength) {
 	while (true) {
 		std::string line;
 		inbuffer->TakeLineCRLF(&line);
-		if (!line.size())
+		if (line.empty())
 			return false;
 		unsigned int chunkSize = 0;
 		if (sscanf(line.c_str(), "%x", &chunkSize) != 1) {
@@ -426,10 +454,10 @@ int Client::ReadResponseHeaders(net::Buffer *readbuf, std::vector<std::string> &
 		if (!sz || sz < 0)
 			break;
 		VERBOSE_LOG(Log::HTTP, "Header line: %s", line.c_str());
-		responseHeaders.emplace_back(line);
+		responseHeaders.push_back(std::move(line));
 	}
 
-	if (responseHeaders.size() == 0) {
+	if (responseHeaders.empty()) {
 		ERROR_LOG(Log::HTTP, "No HTTP response headers");
 		return -1;
 	}
@@ -471,8 +499,13 @@ int Client::ReadResponseEntity(net::Buffer *readbuf, const std::vector<std::stri
 		// Just sanity checking...
 		contentLength = 0;
 	}
+	if ((size_t)contentLength > maxResponseSize_) {
+		ERROR_LOG(Log::HTTP, "Response too large: %d bytes", contentLength);
+		return -1;
+	}
 
-	if (!readbuf->ReadAllWithProgress(sock(), contentLength, progress))
+	// readbuf may already hold the start of the body, read along with the headers.
+	if (readbuf->size() > maxResponseSize_ || !readbuf->ReadAllWithProgress(sock(), contentLength, progress, maxResponseSize_ - readbuf->size()))
 		return -1;
 
 	// output now contains the rest of the reply. Dechunk it.
@@ -493,7 +526,7 @@ int Client::ReadResponseEntity(net::Buffer *readbuf, const std::vector<std::stri
 		if (gzip) {
 			std::string compressed, decompressed;
 			output->TakeAll(&compressed);
-			bool result = decompress_string(compressed, &decompressed);
+			bool result = decompress_string(compressed, &decompressed, maxResponseSize_);
 			if (!result) {
 				ERROR_LOG(Log::HTTP, "Error decompressing using zlib");
 				if (progress) {
@@ -512,7 +545,7 @@ int Client::ReadResponseEntity(net::Buffer *readbuf, const std::vector<std::stri
 }
 
 HTTPRequest::HTTPRequest(RequestMethod method, std::string_view url, std::string_view postData, std::string_view postMime, const Path &outfile, RequestFlags flags, net::ResolveFunc customResolve, std::string_view name)
-	: Request(method, url, name, outfile, &cancelled_, flags), postData_(postData), postMime_(postMime), customResolve_(customResolve) {
+	: Request(method, url, name, outfile, &cancelled_, flags), postData_(postData), postMime_(postMime), customResolve_(std::move(customResolve)) {
 }
 
 HTTPRequest::~HTTPRequest() {
@@ -535,6 +568,15 @@ void HTTPRequest::Join() {
 	thread_.join();
 }
 
+bool HTTPRequest::Detach() {
+	if (completed_ || !thread_.joinable()) {
+		return false;
+	}
+	// Once the cancelled flag is seen, only this object is touched (Perform and SetFailed).
+	thread_.detach();
+	return true;
+}
+
 void HTTPRequest::SetFailed(int code) {
 	// TODO: Why are we not using code here?
 
@@ -553,6 +595,7 @@ int HTTPRequest::Perform(const std::string &url) {
 	if (!userAgent_.empty()) {
 		client.SetUserAgent(userAgent_);
 	}
+	client.SetMaxResponseSize(outfile_.empty() ? MAX_RESPONSE_IN_MEMORY : MAX_RESPONSE_TO_FILE);
 
 	if (!client.Resolve(fileUrl.Host().c_str(), fileUrl.Port())) {
 		ERROR_LOG(Log::HTTP, "Failed resolving %s", url.c_str());
@@ -597,6 +640,7 @@ void HTTPRequest::Do() {
 	resultCode_ = 0;
 
 	std::string downloadURL = url_;
+	int redirects = 0;
 	while (resultCode_ == 0) {
 		// This is where the new request is performed.
 		int resultCode = Perform(downloadURL);
@@ -612,6 +656,9 @@ void HTTPRequest::Do() {
 				resultCode_ = resultCode;
 			} else if (redirectURL == downloadURL || redirectURL == url_) {
 				// Simple loop detected, bail out.
+				resultCode_ = resultCode;
+			} else if (++redirects > MAX_REDIRECTS) {
+				ERROR_LOG(Log::HTTP, "Too many redirects requesting %s", url_.c_str());
 				resultCode_ = resultCode;
 			}
 

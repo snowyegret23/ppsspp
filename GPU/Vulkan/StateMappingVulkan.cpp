@@ -135,10 +135,8 @@ void DrawEngineVulkan::ConvertStateToVulkanKey(FramebufferManagerVulkan &fbManag
 			key.destAlpha = VK_BLEND_FACTOR_ZERO;
 			dynState.useBlendColor = false;
 
-			// Color Mask
-			bool colorMask = gstate.isClearModeColorMask();
-			bool alphaMask = gstate.isClearModeAlphaMask();
-			key.colorWriteMask = (colorMask ? (VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT) : 0) | (alphaMask ? VK_COLOR_COMPONENT_A_BIT : 0);
+			// The bits match VK_COLOR_COMPONENT_R_BIT etc.
+			key.colorWriteMask = ClearModeChannelMask();
 		} else {
 			pipelineState_.Convert(draw_->GetShaderLanguageDesc().bitwiseOps, gstate_c.Use(GPU_USE_SHADER_BLENDING));
 			GenericMaskState &maskState = pipelineState_.maskState;
@@ -175,7 +173,7 @@ void DrawEngineVulkan::ConvertStateToVulkanKey(FramebufferManagerVulkan &fbManag
 				}
 				dynState.useBlendColor = blendState.useBlendColor;
 				if (blendState.useBlendColor) {
-					dynState.blendColor = blendState.blendColor;
+					blendState.blendColorToFloat4(dynState.blendColor);
 				}
 			} else {
 				key.blendEnable = false;
@@ -212,6 +210,13 @@ void DrawEngineVulkan::ConvertStateToVulkanKey(FramebufferManagerVulkan &fbManag
 				key.srcColor = VK_BLEND_FACTOR_ZERO;
 				key.destColor = VK_BLEND_FACTOR_ONE;
 			}
+		}
+
+		// Not when the shader reads the framebuffer, which takes the binding. Then the EQUAL test stays as it is.
+		const bool shaderDepthEqual = gstate_c.depthEqualNeedsShader && !gstate.isModeClear() && !(pipelineState_.FramebufferRead() && useBufferedRendering);
+		if (shaderDepthEqual != gstate_c.shaderDepthEqual) {
+			gstate_c.shaderDepthEqual = shaderDepthEqual;
+			gstate_c.Dirty(DIRTY_DEPTHSTENCIL_STATE | DIRTY_FRAGMENTSHADER_STATE);
 		}
 	}
 
@@ -269,7 +274,7 @@ void DrawEngineVulkan::ConvertStateToVulkanKey(FramebufferManagerVulkan &fbManag
 			// Depth Test
 			if (!IsDepthTestEffectivelyDisabled()) {
 				key.depthTestEnable = true;
-				key.depthCompareOp = compareOps[gstate.getDepthTestFunction()];
+				key.depthCompareOp = compareOps[DepthTestFunctionForDraw()];
 				key.depthWriteEnable = gstate.isDepthWriteEnabled();
 				UpdateEverUsedEqualDepth(gstate.getDepthTestFunction());
 			} else {
@@ -354,7 +359,7 @@ void DrawEngineVulkan::BindShaderBlendTex() {
 	if (!gstate.isModeClear()) {
 		if (fboTexBindState_ == FBO_TEX_COPY_BIND_TEX) {
 			VirtualFramebuffer *curRenderVfb = framebufferManager_->GetCurrentRenderVFB();
-			bool bindResult = framebufferManager_->BindFramebufferAsColorTexture(1, curRenderVfb, BINDFBCOLOR_MAY_COPY | BINDFBCOLOR_UNCACHED, Draw::ALL_LAYERS);
+			bool bindResult = framebufferManager_->BindFramebufferAsColorTexture(1, curRenderVfb, ShaderReadBindFlags(), Draw::ALL_LAYERS);
 			_dbg_assert_(bindResult);
 			boundSecondary_ = (VkImageView)draw_->GetNativeObject(Draw::NativeObject::BOUND_TEXTURE1_IMAGEVIEW);
 			fboTexBound_ = true;
@@ -362,12 +367,20 @@ void DrawEngineVulkan::BindShaderBlendTex() {
 
 			// Must dirty blend state here so we re-copy next time.  Example: Lunar's spell effects.
 			dirtyRequiresRecheck_ |= DIRTY_BLEND_STATE;
-		} else {
-			boundSecondary_ = VK_NULL_HANDLE;
+			return;
 		}
-	} else {
-		boundSecondary_ = VK_NULL_HANDLE;
+		if (gstate_c.shaderDepthEqual) {
+			if (framebufferManager_->BindDepthCopyAsTexture(1)) {
+				boundSecondary_ = (VkImageView)draw_->GetNativeObject(Draw::NativeObject::BOUND_TEXTURE1_IMAGEVIEW);
+			} else {
+				boundSecondary_ = (VkImageView)draw_->GetNativeObject(Draw::NativeObject::NULL_IMAGEVIEW_ARRAY);
+			}
+			return;
+		}
 	}
+	boundSecondary_ = VK_NULL_HANDLE;
+	// Any other draw may change the depth.
+	framebufferManager_->DiscardDepthCopy();
 }
 
 void DrawEngineVulkan::ApplyDrawStateLate(VulkanRenderManager *renderManager, bool applyStencilRef, uint8_t stencilRef, bool useBlendConstant) {

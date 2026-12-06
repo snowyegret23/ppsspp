@@ -330,13 +330,13 @@ enum GEVertexType : uint32_t {
 	GE_VTYPE_IDX_NONE  = (0<<11),
 	GE_VTYPE_IDX_8BIT  = (1<<11),
 	GE_VTYPE_IDX_16BIT = (2<<11),
-	GE_VTYPE_IDX_32BIT = (3<<11),
+	GE_VTYPE_IDX_32BIT = (3<<11),  // In name only: the hardware ignores the upper 16 bits of each index.
 	GE_VTYPE_IDX_MASK  = (3<<11),
 #define GE_VTYPE_IDX_SHIFT 11
 };
 
 #define GE_CLEARMODE_COLOR (1<<8)
-#define GE_CLEARMODE_ALPHA (1<<9) //or stencil?
+#define GE_CLEARMODE_ALPHA (1<<9) // and stencil
 #define GE_CLEARMODE_Z     (1<<10)
 #define GE_CLEARMODE_ALL (GE_CLEARMODE_COLOR|GE_CLEARMODE_ALPHA|GE_CLEARMODE_Z)
 
